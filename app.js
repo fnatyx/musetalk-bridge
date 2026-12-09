@@ -147,11 +147,14 @@ function normalizeUrl(value) {
 }
 
 function headers() {
-  return {
+  const result = {
     apikey: config.key,
-    Authorization: `Bearer ${config.key}`,
     "Content-Type": "application/json"
   };
+  if (/^eyJ[^.]+\.[^.]+\.[^.]+$/.test(config.key)) {
+    result.Authorization = `Bearer ${config.key}`;
+  }
+  return result;
 }
 
 async function readError(response) {

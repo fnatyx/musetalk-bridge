@@ -40,7 +40,7 @@ Di dashboard proyek Supabase:
 
 1. Buka **SQL Editor**.
 2. Klik **New query**.
-3. Tempel SQL berikut persis, lalu klik **Run**.
+3. Salin isi file [setup.sql](setup.sql) persis, tempel ke query, lalu klik **Run**. File terpisah ini mencegah SQL rusak saat disalin dari chat.
 
 ```sql
 create table if not exists public.app_data (
@@ -108,9 +108,9 @@ Policy tersebut hanya memberi akses baca, buat, dan ubah baris `museBridge` kepa
 
 1. Di dashboard proyek, buka **Project Settings > API**.
 2. Salin **Project URL**, bentuknya seperti `https://abcdefgh.supabase.co`.
-3. Salin kunci **anon public**. Kunci ini panjang dan biasanya diawali `eyJ`.
+3. Salin kunci **anon public** atau **publishable key**. Kunci lama biasanya diawali `eyJ`, kunci baru diawali `sb_publishable_`.
 
-Pakai kunci **anon**, jangan pernah memakai kunci **service role** di browser, aplikasi, atau script bridge.
+Pakai kunci **anon/publishable**, jangan pernah memakai kunci **service role** atau **secret key** di browser, aplikasi, atau script bridge.
 
 ## 4. Jalankan web
 

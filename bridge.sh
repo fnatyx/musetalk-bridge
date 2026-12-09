@@ -39,6 +39,10 @@ if [ -z "$SB_URL" ] || [ -z "$SB_KEY" ] || [ -z "$NAME" ] || [ -z "$TOKEN" ]; th
   exit 1
 fi
 SB_URL="${SB_URL%/}"
+AUTH_ARGS=()
+case "$SB_KEY" in
+  eyJ*.*.*) AUTH_ARGS=(-H "Authorization: Bearer $SB_KEY") ;;
+esac
 
 api_get() {
   curl -sS --http1.1 "$SB_URL/rest/v1/app_data?key=eq.museBridge&select=value" \
@@ -49,7 +53,7 @@ api_get() {
 api_fingerprint() {
   curl -sS --http1.1 -X POST "$SB_URL/rest/v1/rpc/muse_bridge_fingerprint" \
     -H "apikey: $SB_KEY" \
-    -H "Authorization: Bearer $SB_KEY" \
+    "${AUTH_ARGS[@]}" \
     -H "Content-Type: application/json" \
     --data '{"doc_key":"museBridge"}' 2>/dev/null \
     | python3 -c 'import json,sys
@@ -63,7 +67,7 @@ except Exception:
 api_put() {
   curl -sS --http1.1 -X POST "$SB_URL/rest/v1/app_data" \
     -H "apikey: $SB_KEY" \
-    -H "Authorization: Bearer $SB_KEY" \
+    "${AUTH_ARGS[@]}" \
     -H "Content-Type: application/json" \
     -H "Prefer: resolution=merge-duplicates,return=minimal" \
     --data-binary @-
