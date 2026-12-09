@@ -47,7 +47,7 @@ esac
 api_get() {
   curl -sS --http1.1 "$SB_URL/rest/v1/app_data?key=eq.museBridge&select=value" \
     -H "apikey: $SB_KEY" \
-    -H "Authorization: Bearer $SB_KEY"
+    "${AUTH_ARGS[@]}"
 }
 
 api_fingerprint() {
