@@ -46,6 +46,20 @@ api_get() {
     -H "Authorization: Bearer $SB_KEY"
 }
 
+api_fingerprint() {
+  curl -sS --http1.1 -X POST "$SB_URL/rest/v1/rpc/muse_bridge_fingerprint" \
+    -H "apikey: $SB_KEY" \
+    -H "Authorization: Bearer $SB_KEY" \
+    -H "Content-Type: application/json" \
+    --data '{"doc_key":"museBridge"}' 2>/dev/null \
+    | python3 -c 'import json,sys
+try:
+    rows=json.load(sys.stdin)
+    print(rows[0].get("doc_hash","") if rows else "")
+except Exception:
+    print("")'
+}
+
 api_put() {
   curl -sS --http1.1 -X POST "$SB_URL/rest/v1/app_data" \
     -H "apikey: $SB_KEY" \
@@ -54,6 +68,38 @@ api_put() {
     -H "Prefer: resolution=merge-duplicates,return=minimal" \
     --data-binary @-
 }
+
+if [ "$cmd" = "check" ] && [ "${BRIDGE_FULL_CHECK:-}" != "1" ]; then
+  FP="$(api_fingerprint)"
+  if [ -n "$FP" ]; then
+    SAME="$(FP="$FP" STATE="$STATE" python3 -c 'import json,os,time
+try:
+    st=json.load(open(os.environ["STATE"]))
+except Exception:
+    st={}
+print("1" if st.get("doc_hash")==os.environ["FP"] and time.time()-float(st.get("last_full_at",0))<900 else "0")')"
+    if [ "$SAME" = "1" ]; then
+      echo "tidak ada pesan baru"
+      exit 0
+    fi
+  fi
+  set +e
+  BRIDGE_FULL_CHECK=1 "$0" check "$@"
+  STATUS=$?
+  set -e
+  FP2="$(api_fingerprint)"
+  if [ -n "$FP2" ]; then
+    FP="$FP2" STATE="$STATE" python3 -c 'import json,os,time
+try:
+    st=json.load(open(os.environ["STATE"]))
+except Exception:
+    st={}
+st["doc_hash"]=os.environ["FP"]
+st["last_full_at"]=time.time()
+json.dump(st,open(os.environ["STATE"],"w"))'
+  fi
+  exit $STATUS
+fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

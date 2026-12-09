@@ -81,9 +81,28 @@ create policy "app_data anon update"
     key = 'museBridge'
     and octet_length(value) <= 16777216
   );
+
+create or replace function public.muse_bridge_fingerprint(
+  doc_key text default 'museBridge'
+)
+returns table(seq bigint, doc_hash text, doc_bytes integer)
+language sql
+security definer
+set search_path = public
+as $$
+  select coalesce((value::jsonb->>'seq')::bigint, 0),
+         md5(value),
+         octet_length(value)
+  from public.app_data
+  where key = doc_key;
+$$;
+
+revoke all on function public.muse_bridge_fingerprint(text) from public;
+grant execute on function public.muse_bridge_fingerprint(text)
+  to anon, authenticated;
 ```
 
-Policy tersebut hanya memberi akses baca, buat, dan ubah baris `museBridge` kepada pemegang kunci anon, dengan ukuran dokumen maksimal 16 MB. Akses delete tidak diberikan.
+Policy tersebut hanya memberi akses baca, buat, dan ubah baris `museBridge` kepada pemegang kunci anon, dengan ukuran dokumen maksimal 16 MB. Akses delete tidak diberikan. Fungsi `muse_bridge_fingerprint` memberi sidik jari kecil dokumen supaya polling tidak mengunduh dokumen penuh berulang kali dan menghemat egress Supabase. Pengguna lama cukup menjalankan ulang SQL di atas satu kali.
 
 ## 3. Salin Project URL dan kunci anon
 

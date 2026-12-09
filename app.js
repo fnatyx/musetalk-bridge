@@ -172,7 +172,33 @@ async function readError(response) {
   return `Server Supabase mengembalikan error ${response.status}${detail ? `: ${detail}` : ""}.`;
 }
 
+let cachedDocJson = null;
+let cachedDocHash = null;
+
+async function fetchFingerprint() {
+  try {
+    const response = await fetch(
+      `${config.url}/rest/v1/rpc/muse_bridge_fingerprint`,
+      {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ doc_key: DOC_KEY }),
+        cache: "no-store"
+      }
+    );
+    if (!response.ok) return null;
+    const rows = await response.json();
+    return Array.isArray(rows) && rows.length ? rows[0].doc_hash : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function fetchDoc() {
+  const hash = await fetchFingerprint();
+  if (hash && hash === cachedDocHash && cachedDocJson) {
+    return JSON.parse(cachedDocJson);
+  }
   let response;
   try {
     response = await fetch(
@@ -187,6 +213,8 @@ async function fetchDoc() {
   const rows = await response.json();
   if (!Array.isArray(rows) || rows.length === 0) return null;
   try {
+    cachedDocJson = rows[0].value;
+    cachedDocHash = hash;
     return JSON.parse(rows[0].value);
   } catch (_) {
     throw new Error("Dokumen museBridge di server rusak atau bukan JSON yang valid.");
@@ -208,6 +236,8 @@ async function postDoc(doc) {
     throw new Error("Server Supabase tidak terjangkau saat menyimpan. Periksa koneksi internet.");
   }
   if (!response.ok) throw new Error(await readError(response));
+  cachedDocJson = JSON.stringify(doc);
+  cachedDocHash = null;
 }
 
 function emptyDoc() {
