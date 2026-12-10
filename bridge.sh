@@ -39,6 +39,25 @@ if [ -z "$SB_URL" ] || [ -z "$SB_KEY" ] || [ -z "$NAME" ] || [ -z "$TOKEN" ]; th
   exit 1
 fi
 SB_URL="${SB_URL%/}"
+
+# Mode hemat (Stage 2): bila stage2_bridge.py ada di samping bridge.sh
+# atau di ~/.muse-bridge, coba jalur tabel mt_* dulu. Exit 42 berarti
+# server belum Stage 2 / migrasi belum jalan, lanjut jalur dokumen lama.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+for ADAPTER in "$SCRIPT_DIR/stage2_bridge.py" "$CONF_DIR/stage2_bridge.py"; do
+  if [ -f "$ADAPTER" ] && [ "${BRIDGE_LEGACY:-}" != "1" ]; then
+    set +e
+    SB_URL="$SB_URL" SB_KEY="$SB_KEY" NAME="$NAME" TOKEN="$TOKEN" \
+      BRIDGE_STATE="$STATE" python3 "$ADAPTER" "$cmd" "$@"
+    ADAPTER_STATUS=$?
+    set -e
+    if [ "$ADAPTER_STATUS" -ne 42 ]; then
+      exit "$ADAPTER_STATUS"
+    fi
+    break
+  fi
+done
+
 AUTH_ARGS=()
 case "$SB_KEY" in
   eyJ*.*.*) AUTH_ARGS=(-H "Authorization: Bearer $SB_KEY") ;;
