@@ -73,7 +73,7 @@ create table if not exists public.mt_messages (
   body text not null default '' check (char_length(body) <= 20000 and body not like 'data:%'),
   reply_to_cid text,
   pinned boolean not null default false,
-  payload jsonb not null default '{}'::jsonb check (octet_length(payload::text) <= 8192),
+  payload jsonb not null default '{}'::jsonb check (octet_length(payload::text) <= 4800000),
   rev bigint not null default nextval('public.mt_rev_seq'),
   created_at timestamptz not null default now(),
   edited_at timestamptz,
@@ -82,6 +82,12 @@ create table if not exists public.mt_messages (
 );
 create index if not exists mt_messages_room_id_idx on public.mt_messages(room, id desc);
 create index if not exists mt_messages_rev_idx on public.mt_messages(rev);
+-- Existing servers: attachment data URIs ride in payload (no Storage
+-- bucket guaranteed), so the old 8192-byte cap rejected image/file
+-- messages with HTTP 400. Raise it to cover the 3 MiB picker cap.
+alter table public.mt_messages drop constraint if exists mt_messages_payload_check;
+alter table public.mt_messages add constraint mt_messages_payload_check
+  check (octet_length(payload::text) <= 4800000);
 
 create table if not exists public.mt_message_reactions (
   message_cid text not null references public.mt_messages(cid) on delete cascade,
@@ -156,8 +162,8 @@ create table if not exists public.mt_monitor (
 );
 create index if not exists mt_monitor_rev_idx on public.mt_monitor(rev);
 
--- Attachment bytes live in Supabase Storage bucket muse-talk-files (private) or another
--- file host. Chat rows carry metadata only, never base64.
+-- Attachment metadata table. Message attachment data URIs currently
+-- ride in mt_messages.payload until a Storage bucket is guaranteed.
 create table if not exists public.mt_attachments (
   id text primary key,
   message_cid text references public.mt_messages(cid) on delete cascade,

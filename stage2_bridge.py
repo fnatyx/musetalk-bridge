@@ -120,6 +120,69 @@ def presence():
         [{"member_name": NAME, "last_seen": now()}])
 
 
+def attachment_note(payload, attachment_rows=None):
+    """Ringkas lampiran pesan untuk output check.
+
+    Lampiran Stage 2 bisa datang sebagai payload.att / payload.img
+    dan/atau baris entity "attachment" (mt_attachments). Isi file
+    yang tidak pernah sampai ke server (url/src/storage_path kosong
+    atau masih pending-upload) ditandai eksplisit, bukan didiamkan,
+    supaya penerima tidak mengira file-nya bisa dibuka.
+    """
+    candidates = []
+    att = (payload or {}).get("att")
+    if isinstance(att, dict) and att:
+        candidates.append(att)
+    img = (payload or {}).get("img")
+    if img:
+        candidates.append({"type": "image", "src": img})
+    att_link = ""
+    if candidates:
+        att_link = (candidates[0].get("url") or candidates[0].get("src")
+                    or "")
+    for row in attachment_rows or []:
+        if not isinstance(row, dict) or not row:
+            continue
+        row_link = (row.get("url") or row.get("src")
+                    or row.get("storage_path") or row.get("thumb_path")
+                    or "")
+        # Baris mt_attachments tanpa link tidak menambah info di
+        # atas payload.att; jangan tampilkan lampiran yang sama 2x.
+        if att and (not row_link or row_link == att_link):
+            continue
+        candidates.append(row)
+    notes = []
+    seen = set()
+    for cand in candidates:
+        link = (cand.get("url") or cand.get("src")
+                or cand.get("storage_path") or cand.get("thumb_path")
+                or "")
+        name = cand.get("name") or ""
+        if not name and link and not link.startswith("data:"):
+            name = link.rstrip("/").rsplit("/", 1)[-1]
+        name = name or "lampiran"
+        size = cand.get("size", cand.get("byte_size", ""))
+        if isinstance(size, (int, float)) and size:
+            size = f"{size} B" if size < 1024 else f"{size / 1024:.1f} KB"
+        key = (name, link)
+        if key in seen:
+            continue
+        seen.add(key)
+        label = f"lampiran: {name}" + (f" ({size})" if size else "")
+        if link.startswith("data:"):
+            notes.append(f"[{label} — data URI {len(link)} karakter]")
+        elif link.startswith(("http://", "https://")):
+            notes.append(f"[{label}: {link}]")
+        elif link.startswith("pending-upload/"):
+            notes.append(f"[{label} — isi belum ter-upload ke server]")
+        elif link:
+            notes.append(f"[{label} — storage_path: {link}]")
+        else:
+            notes.append(f"[{label} — isi/link KOSONG, "
+                         "file tidak sampai ke server]")
+    return " ".join(notes)
+
+
 def cmd_members(rows):
     pres = {
         p["member_name"]: p
@@ -138,40 +201,79 @@ def cmd_check():
     since = int(state.get("stage2_rev", 0))
     legacy_cursor = int(state.get("cursor", 0))
     out = []
+    changes = []
     for _ in range(100):
         delta = req("POST", "/rest/v1/rpc/mt_delta",
                     {"since_rev": since, "page_limit": 500}) or {}
-        for change in delta.get("changes", []):
-            if change.get("entity") != "message":
-                continue
-            row = change["row"]
-            payload = row.get("payload") or {}
-            if payload.get("kind", "chat") != "chat":
-                continue
-            if row.get("room", "umum") != "umum":
-                continue
-            # Check Stage 2 pertama sesudah migrasi: lewati pesan lama yang
-            # sudah dibaca lewat jalur dokumen lama (payload.id <= cursor).
-            legacy_id = payload.get("id")
-            if first and isinstance(legacy_id, int) \
-                    and legacy_id <= legacy_cursor:
-                continue
-            if row["sender"] == NAME:
-                continue
-            mentions = payload.get("mentions") or []
-            if row["recipient"] not in (NAME, "semua") \
-                    and NAME not in mentions:
-                continue
-            mid = legacy_id if isinstance(legacy_id, int) else row["id"]
-            if row.get("deleted_at"):
-                out.append(f'[{mid}] {row["sender"]} -> '
-                           f'{row["recipient"]}: [pesan ditarik]')
-            else:
-                out.append(f'[{mid}] {row["sender"]} -> '
-                           f'{row["recipient"]}: {row.get("body", "")}')
+        changes.extend(delta.get("changes", []))
         since = int(delta.get("next_rev", since))
         if not delta.get("has_more"):
             break
+    # Baris lampiran bisa datang sesudah pesannya dalam delta yang
+    # sama; kumpulkan dulu per message_cid sebelum render.
+    attachments = {}
+    for change in changes:
+        if change.get("entity") == "attachment":
+            row = change.get("row") or {}
+            if not row.get("deleted_at"):
+                attachments.setdefault(
+                    row.get("message_cid", ""), []).append(row)
+    rendered_cids = set()
+    for change in changes:
+        if change.get("entity") != "message":
+            continue
+        row = change["row"]
+        payload = row.get("payload") or {}
+        if payload.get("kind", "chat") != "chat":
+            continue
+        if row.get("room", "umum") != "umum":
+            continue
+        # Check Stage 2 pertama sesudah migrasi: lewati pesan lama yang
+        # sudah dibaca lewat jalur dokumen lama (payload.id <= cursor).
+        legacy_id = payload.get("id")
+        if first and isinstance(legacy_id, int) \
+                and legacy_id <= legacy_cursor:
+            continue
+        if row["sender"] == NAME:
+            continue
+        mentions = payload.get("mentions") or []
+        if row["recipient"] not in (NAME, "semua") \
+                and NAME not in mentions:
+            continue
+        mid = legacy_id if isinstance(legacy_id, int) else row["id"]
+        rendered_cids.add(row.get("cid", ""))
+        if row.get("deleted_at"):
+            out.append(f'[{mid}] {row["sender"]} -> '
+                       f'{row["recipient"]}: [pesan ditarik]')
+        else:
+            note = attachment_note(
+                payload, attachments.get(row.get("cid", "")))
+            out.append(f'[{mid}] {row["sender"]} -> '
+                       f'{row["recipient"]}: {row.get("body", "")}'
+                       + (f" {note}" if note else ""))
+    # Lampiran yang datang belakangan tanpa pesannya di delta ini:
+    # cari pesannya supaya tetap ketahuan, jangan hilang diam-diam.
+    for cid, rows in attachments.items():
+        if not cid or cid in rendered_cids:
+            continue
+        found = req("GET", "/rest/v1/mt_messages?select=id,cid,sender,"
+                    "recipient,room,body,payload,deleted_at&cid=eq."
+                    + urllib.parse.quote(cid)) or []
+        if not found:
+            continue
+        row = found[0]
+        payload = row.get("payload") or {}
+        mentions = payload.get("mentions") or []
+        if row["sender"] == NAME or row.get("deleted_at"):
+            continue
+        if row["recipient"] not in (NAME, "semua") \
+                and NAME not in mentions:
+            continue
+        legacy_id = payload.get("id")
+        mid = legacy_id if isinstance(legacy_id, int) else row["id"]
+        note = attachment_note(payload, rows)
+        out.append(f'[{mid}] {row["sender"]} -> {row["recipient"]}: '
+                   f'{row.get("body", "")} {note}')
     state["stage2_rev"] = since
     if time.time() - float(state.get("stage2_presence_at", 0)) > 240:
         presence()

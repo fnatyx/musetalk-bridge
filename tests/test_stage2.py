@@ -136,5 +136,68 @@ with tempfile.TemporaryDirectory() as tmp:
           and posts[0][2][0]["payload"].get("mentions") == ["Pemilik"])
 stage2_bridge.req = orig_req
 
+# Lampiran: isi kosong harus kelihatan, bukan hilang diam-diam
+# (kejadian pesan file att.url="" di server Stage 2).
+note = stage2_bridge.attachment_note(
+    {"att": {"url": "", "name": "stage2_bridge.py",
+             "size": "10,2 KB", "type": "file"}},
+    [{"message_cid": "c1", "kind": "file", "storage_path": "",
+      "byte_size": 10483}])
+check("lampiran kosong ditandai eksplisit sekali",
+      "stage2_bridge.py" in note and "KOSONG" in note
+      and note.count("[lampiran:") == 1)
+note = stage2_bridge.attachment_note(
+    {"att": {"url": "https://contoh.id/a.py", "name": "a.py"}})
+check("lampiran berlink ditampilkan linknya",
+      "https://contoh.id/a.py" in note)
+note = stage2_bridge.attachment_note(
+    {}, [{"storage_path": "pending-upload/abc", "byte_size": 10}])
+check("lampiran pending-upload ditandai belum ter-upload",
+      "belum ter-upload" in note)
+note = stage2_bridge.attachment_note({"img": PNG})
+check("lampiran data URI tidak membuang base64 ke output",
+      "data URI" in note and "base64" not in note)
+
+# Check delta: pesan file att kosong + entity attachment menyusul.
+ATT_DELTA = {"changes": [
+    {"rev": 7, "entity": "message", "row": {
+        "id": 1297, "cid": "c1297", "sender": "Pemilik",
+        "recipient": "semua", "room": "umum",
+        "body": "Mengirim file: stage2_bridge.py",
+        "payload": {"kind": "chat", "att": {
+            "url": "", "name": "stage2_bridge.py",
+            "size": "10,2 KB", "type": "file"}},
+        "deleted_at": None}},
+    {"rev": 8, "entity": "attachment", "row": {
+        "id": "a1", "message_cid": "c1297", "kind": "file",
+        "storage_path": "", "byte_size": 10483}},
+], "next_rev": 8, "has_more": False}
+
+
+def att_req(method, path, body=None):
+    if "mt_fingerprint" in path:
+        return [{"max_rev": 8}]
+    if path.startswith("/rest/v1/mt_members"):
+        return [{"name": "MuseA", "role": "Muse",
+                 "payload": {"token": "token-contoh"}}]
+    if "mt_delta" in path:
+        return ATT_DELTA
+    return []
+
+
+stage2_bridge.req = att_req
+with tempfile.TemporaryDirectory() as tmp:
+    stage2_bridge.STATE = os.path.join(tmp, "state.json")
+    json.dump({"stage2_rev": 6}, open(stage2_bridge.STATE, "w"))
+    import io
+    from contextlib import redirect_stdout
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        rc = stage2_bridge.main(["stage2_bridge.py", "check"])
+    check("check tampilkan lampiran kosong, tidak dobel",
+          rc == 0 and "KOSONG" in buf.getvalue()
+          and buf.getvalue().count("[lampiran:") == 1)
+stage2_bridge.req = orig_req
+
 print("FAILURES", FAILURES)
 sys.exit(1 if FAILURES else 0)
